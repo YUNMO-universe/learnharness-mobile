@@ -1,0 +1,47 @@
+const BASE = "http://127.0.0.1:9222";
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const F = "```";
+const MAN = { id: "step-recall", name: "复述检查", version: "1.0.0", author: "Learner", glyph: "回", description: "讲完一步先让我复述。", tags: ["教法"], effects: ["教学阶段追加一条复述规则"], capabilities: { prompt: [{ phase: "teach", text: "每讲完一个推理步骤，先停下来让学习者用自己的话复述，再继续。" }] } };
+const R_BAD = "我来做个提示词插件。\n\n" + F + "html\n<!DOCTYPE html><html><body>oops</body></html>\n" + F;
+const R_VALID = F + "lh-tool\n" + JSON.stringify({ tool: "validate_plugin", args: { plugin: MAN } }) + "\n" + F;
+const R_PROPOSE = F + "lh-tool\n" + JSON.stringify({ tool: "propose_plugin", args: { plugin: MAN } }) + "\n" + F;
+const R_DONE = "做好了：**复述检查** 是提示词插件，点卡片里的「安装并启用」即可。";
+const STATE = { settings: { provider: "deepseek", baseUrl: "https://api.deepseek.com", apiKey: "sk-test", model: "deepseek-flash", deepseekThinking: false }, sessions: [], plugins: { installed: {}, favorites: [], cache: {}, drafts: {}, data: {} }, review: { cards: {} }, creator: { messages: [] } };
+(async () => {
+  const list = await (await fetch(BASE + "/json/list")).json();
+  const page = list.find(t => t.type === "page");
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+  let id = 0; const pending = new Map(); const errs = [];
+  ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result); } else if (m.method === "Runtime.exceptionThrown") errs.push(String((m.params.exceptionDetails.exception && m.params.exceptionDetails.exception.description) || m.params.exceptionDetails.text).slice(0, 300)); };
+  const send = (method, params = {}) => new Promise((res, rej) => { const i = ++id; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params })); });
+  const ev = async expr => { const r = await send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error("EVAL " + JSON.stringify(r.exceptionDetails).slice(0, 300)); return r.result.value; };
+  const waitFor = async (expr, timeout = 12000) => { const t0 = Date.now(); while (Date.now() - t0 < timeout) { if (await ev(expr)) return true; await sleep(120); } return false; };
+  await send("Page.enable"); await send("Runtime.enable");
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: `
+    window.__q = []; window.__reqs = 0;
+    (function(){ const real = window.fetch.bind(window); window.fetch = function(url, opts){
+      const u = String(url); if (u.indexOf("https://api.deepseek.com") !== 0) return real(url, opts);
+      const body = JSON.parse((opts && opts.body) || "{}");
+      if (body.stream === false) return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 }));
+      window.__reqs++; const q = window.__q || []; const text = q.length ? q.shift() : "完成。";
+      const sse = "data: " + JSON.stringify({ choices: [{ delta: { content: text } }] }) + "\\n\\ndata: [DONE]\\n\\n";
+      return Promise.resolve(new Response(sse, { status: 200, headers: { "Content-Type": "text/event-stream" } })); }; })();
+  ` });
+  await send("Page.navigate", { url: "http://127.0.0.1:8712/index.html" }); await sleep(700);
+  await ev(`localStorage.setItem("lh.state.v1", ${JSON.stringify(JSON.stringify(STATE))}); 1`);
+  await send("Page.reload", { ignoreCache: true }); await sleep(900);
+  await ev(`document.querySelector('.tab[data-view="settings"]').click()`); await sleep(400);
+  await ev(`document.querySelector("#creatorBtn").click()`); await sleep(500);
+  await ev(`window.__q = ${JSON.stringify([R_BAD, R_VALID, R_PROPOSE, R_DONE])}; 1`);
+  await ev(`window.__lhCreator.send("做一个提示词插件：讲完一步先让我复述")`);
+  await waitFor(`!window.__lhCreator.isStreaming() && document.querySelectorAll(".pcard").length > 0`, 12000);
+  await sleep(500);
+  console.log("chips:", await ev(`JSON.stringify([...document.querySelectorAll(".ctool")].map(x => x.textContent.replace(/\\s+/g," ").trim()))`));
+  console.log("card:", await ev(`(()=>{const c=document.querySelector(".pcard"); return c ? c.querySelector(".pc-name").textContent.trim() : "NONE"})()`));
+  console.log("reqs:", await ev(`window.__reqs`));
+  console.log("msg roles:", await ev(`JSON.stringify(JSON.parse(localStorage.getItem("lh.state.v1")).creator.messages.map(m=>({r:m.role,t:(m.text||"").slice(0,30)})))`));
+  console.log("JS errors:", errs.length ? errs : "none");
+  process.exit(0);
+})().catch(e => { console.error("FAIL", e); process.exit(1); });

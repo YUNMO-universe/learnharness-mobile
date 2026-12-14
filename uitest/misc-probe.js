@@ -1,0 +1,27 @@
+const BASE='http://127.0.0.1:9222';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+(async()=>{
+  const list=await (await fetch(BASE+'/json/list')).json();
+  const page=list.find(t=>t.type==='page');
+  const ws=new WebSocket(page.webSocketDebuggerUrl); await new Promise((res,rej)=>{ws.onopen=res;ws.onerror=rej;});
+  let id=0; const pending=new Map();
+  ws.onmessage=e=>{const m=JSON.parse(e.data); if(m.id&&pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);m.error?p.rej(new Error(JSON.stringify(m.error))):p.res(m.result);}};
+  const send=(method,params={})=>new Promise((res,rej)=>{const i=++id;pending.set(i,{res,rej});ws.send(JSON.stringify({id:i,method,params}));});
+  const ev=async expr=>{const r=await send('Runtime.evaluate',{expression:expr,returnByValue:true,awaitPromise:true}); if(r.exceptionDetails) return 'ERR '+JSON.stringify(r.exceptionDetails).slice(0,300); return r.result.value;};
+  await send('Page.enable'); await send('Runtime.enable');
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:2,mobile:true});
+  await send('Page.navigate',{url:'http://127.0.0.1:8712/index.html'}); await sleep(1200);
+  console.log('stateKB:', await ev(`Math.round((localStorage.getItem('lh.state.v1')||'').length/1024)`));
+  console.log('installed:', await ev(`JSON.stringify(window.__lhCreator?null:Object.keys(JSON.parse(localStorage.getItem('lh.state.v1')).plugins.installed))`));
+  await ev(`document.querySelector('.tab[data-view="store"]').click()`); await sleep(600);
+  console.log('chips:', await ev(`JSON.stringify([...document.querySelectorAll('#plFilters .chip')].map(x=>x.textContent))`));
+  await ev(`(()=>{const b=[...document.querySelectorAll('#plFilters .chip')].find(x=>x.textContent==='我的创造'); if(b)b.click(); return 1})()`);
+  await sleep(350);
+  console.log('mine list:', await ev(`JSON.stringify([...document.querySelectorAll('#plList .plug')].map(x=>x.dataset.pid+':'+(x.querySelector('.pname')||{}).textContent+':'+(x.querySelector('.pstate')||{}).textContent))`));
+  console.log('shot');
+  const r=await send('Page.captureScreenshot',{format:'png'}); require('fs').writeFileSync('/tmp/cshots/17-mine-filter.png',Buffer.from(r.data,'base64'));
+  await ev(`document.querySelector('.tab[data-view="settings"]').click()`); await sleep(500);
+  console.log('settings creatorBtn:', await ev(`!!document.querySelector('#creatorBtn') + ' | ' + (document.querySelector('#creatorBtn')||{}).innerText.replace(/\\n/g,' / ')`));
+  const r2=await send('Page.captureScreenshot',{format:'png'}); require('fs').writeFileSync('/tmp/cshots/18-settings.png',Buffer.from(r2.data,'base64'));
+  process.exit(0);
+})();

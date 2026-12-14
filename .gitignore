@@ -1,0 +1,15 @@
+# Android SDK / 构建产物
+build/
+dist/
+keystore/
+*.apk
+*.keystore
+*.jks
+local.properties
+
+# 系统与编辑器
+.DS_Store
+.idea/
+*.iml
+.vscode/
+*.swp
