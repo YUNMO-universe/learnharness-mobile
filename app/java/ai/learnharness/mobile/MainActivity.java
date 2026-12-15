@@ -6,6 +6,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
@@ -60,6 +61,12 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setAllowFileAccess(true);
         s.setAllowContentAccess(true);
+        // The UI only ever loads android_asset pages. Do not expose arbitrary
+        // file:// URLs, local file reads from scripts, or universal CORS.
+        s.setAllowFileAccessFromFileURLs(false);
+        s.setAllowUniversalAccessFromFileURLs(false);
+        s.setJavaScriptCanOpenWindowsAutomatically(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setSupportZoom(false);
         s.setBuiltInZoomControls(false);
         s.setMediaPlaybackRequiresUserGesture(false);
@@ -69,12 +76,7 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                // keep everything inside the app; open real links externally
-                if (url.startsWith("file://")) return false;
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
-                } catch (Exception ignored) {}
-                return true;
+                return handleUrl(url);
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -127,16 +129,62 @@ public class MainActivity extends Activity {
         w.getDecorView().setSystemUiVisibility(flags);
     }
 
+    /** Only the bundled asset pages may load in-app; everything else is handed
+     *  to the system browser (and only for safe, user-recognisable schemes). */
+    private boolean handleUrl(String url) {
+        if (url == null) return true;
+        if (url.startsWith("file:///android_asset/")) return false;
+        Uri uri = Uri.parse(url);
+        String scheme = uri.getScheme();
+        if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)
+                || "mailto".equalsIgnoreCase(scheme)) {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, uri));
+            } catch (Exception ignored) {
+                Toast.makeText(this, "没有可以打开链接的应用", Toast.LENGTH_SHORT).show();
+            }
+        }
+        return true;
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // The activity handles uiMode itself, so tell the web UI to re-resolve
+        // "follow system" instead of waiting for an app restart.
+        js("window.__lhSystemTheme && window.__lhSystemTheme(" + (isDark() ? "true" : "false") + ")");
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         if (web != null) web.onResume();
+        // Also re-sync after coming back from the system settings, in case the
+        // configuration change happened while this activity was stopped.
+        js("window.__lhSystemTheme && window.__lhSystemTheme(" + (isDark() ? "true" : "false") + ")");
     }
 
     @Override
     protected void onPause() {
         if (web != null) web.onPause();
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        // Closing the activity must not leave the executor, sockets, or the
+        // WebView around (each request holds a connection in `live`).
+        pool.shutdownNow();
+        for (HttpURLConnection c : live.values()) {
+            try { c.disconnect(); } catch (Exception ignored) {}
+        }
+        live.clear();
+        if (web != null) {
+            try { web.removeJavascriptInterface("Android"); } catch (Exception ignored) {}
+            try { web.destroy(); } catch (Exception ignored) {}
+            web = null;
+        }
+        super.onDestroy();
     }
 
     private void superBack() {
@@ -229,7 +277,14 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String version() {
-            return "1.3.5";
+            // Single source of truth: the manifest version, so the UI, the
+            // bridge and the APK can never drift apart again.
+            try {
+                PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                return info.versionName == null ? "" : info.versionName;
+            } catch (Exception e) {
+                return "";
+            }
         }
 
         @JavascriptInterface
@@ -240,7 +295,10 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setBars(final boolean dark) {
             runOnUiThread(new Runnable() {
-                @Override public void run() { applySystemBars(dark); }
+                @Override public void run() {
+                    applySystemBars(dark);
+                    if (web != null) web.setBackgroundColor(dark ? 0xFF101012 : 0xFFF7F5F0);
+                }
             });
         }
 
@@ -306,14 +364,22 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void openUrl(String url) {
-            try {
-                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(i);
-            } catch (Exception e) {
-                Toast.makeText(MainActivity.this, "没有可以打开链接的应用", Toast.LENGTH_SHORT).show();
-            }
+        public void openUrl(final String url) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    Uri uri = Uri.parse(url);
+                    String scheme = uri.getScheme();
+                    if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)
+                            && !"mailto".equalsIgnoreCase(scheme)) return;
+                    try {
+                        Intent i = new Intent(Intent.ACTION_VIEW, uri);
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(i);
+                    } catch (Exception e) {
+                        Toast.makeText(MainActivity.this, "没有可以打开链接的应用", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
         }
     }
 
@@ -327,7 +393,7 @@ public class MainActivity extends Activity {
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(25000);
             conn.setRequestProperty("Accept", "application/json, text/plain, */*");
-            conn.setRequestProperty("User-Agent", "LearnHarness-Android/1.2");
+            conn.setRequestProperty("User-Agent", "LearnHarness-Android/1.4");
             int code = conn.getResponseCode();
             InputStream in = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
             String body = readAll(in);
@@ -359,7 +425,7 @@ public class MainActivity extends Activity {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Accept", "text/event-stream");
-            conn.setRequestProperty("User-Agent", "LearnHarness-Android/1.2");
+            conn.setRequestProperty("User-Agent", "LearnHarness-Android/1.4");
             if (apiKey != null && apiKey.length() > 0) {
                 conn.setRequestProperty("Authorization", "Bearer " + apiKey);
             }

@@ -1277,3 +1277,67 @@ body.focus-mode #composer { border-top-color: transparent; }
   word-break: break-word;
 }
 .revisit-hint { margin-top: 3px; font-size: 11px; line-height: 1.45; color: var(--muted); }
+
+/* ------------------------------------------------------------------ *
+ * tablet / landscape layout (1.4.0)
+ * Phones keep the existing edge-to-edge single column; on wider screens the
+ * app becomes a centred reading/working surface instead of stretching every
+ * line across the whole display.
+ * ------------------------------------------------------------------ */
+@media (min-width: 700px) and (min-height: 480px) {
+  html, body { background: var(--surface-2); }
+  #app {
+    max-width: 1120px; margin: 0 auto; background: var(--bg);
+    box-shadow: 0 0 0 1px var(--line), 0 0 80px rgba(0, 0, 0, .08);
+  }
+  html[data-theme="dark"] #app { box-shadow: 0 0 0 1px var(--line), 0 0 80px rgba(0, 0, 0, .45); }
+  #topbar { padding-left: 24px; padding-right: 24px; }
+  #main { padding-left: 24px; padding-right: 24px; }
+  #main.no-scroll { padding-left: 0; padding-right: 0; }
+
+  .hero { padding: 22px 6px 24px; }
+  .hero h1 { font-size: 34px; }
+  .hero p { font-size: 15px; max-width: 46ch; }
+  .sess-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .sess-list .empty { grid-column: 1 / -1; }
+
+  #tabbar { justify-content: center; gap: 6px; padding-left: 12px; padding-right: 12px; }
+  .tab { flex: 0 1 150px; }
+
+  /* centred reading column for the four-stage classroom */
+  #main.session .thread { max-width: 860px; width: 100%; margin: 0 auto; padding-left: 20px; padding-right: 20px; }
+  #main.session .phasebar,
+  #main.session .revisitbar,
+  #main.session .probebar,
+  #main.session .pacebar { max-width: 860px; width: 100%; margin-left: auto; margin-right: auto; }
+  #composer .composer-inner,
+  #composer .composer-hint { max-width: 860px; margin-left: auto; margin-right: auto; }
+  .md { font-size: 17px; }
+  .msg.user .bubble { font-size: 15px; }
+  #cThread { width: 100%; max-width: 860px; margin-left: auto; margin-right: auto; }
+
+  .form-wrap, .ability-wrap, .graph-wrap, .store-wrap,
+  .mist-wrap, .review-wrap, .runner-wrap {
+    width: 100%; max-width: 920px; margin-left: auto; margin-right: auto;
+  }
+  .ab-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .ab-dims { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 22px; }
+  .g2-card { width: min(340px, calc(100% - 16px)); }
+  .g2-settings { width: min(300px, calc(100% - 16px)); }
+}
+
+@media (min-width: 1000px) and (min-height: 600px) {
+  #app { max-width: 1240px; }
+  .sess-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .form-wrap, .ability-wrap, .graph-wrap, .store-wrap,
+  .mist-wrap, .review-wrap, .runner-wrap { max-width: 1040px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

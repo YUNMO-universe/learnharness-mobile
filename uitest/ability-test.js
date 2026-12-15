@@ -1,6 +1,8 @@
 const fs = require("fs");
 const BASE = "http://127.0.0.1:9222";
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const OUT = process.env.UITEST_OUT || "/tmp/ability";
+fs.mkdirSync(OUT, { recursive: true });
 const STATE = {
   settings: { provider: "deepseek", baseUrl: "https://api.deepseek.com", apiKey: "sk-test", model: "deepseek-flash", deepseekThinking: false },
   sessions: [
@@ -82,7 +84,7 @@ const STATE = {
   console.log("advice:", await ev(`document.querySelector(".ab-advice p").textContent + " | btn=" + document.querySelector("#abAdviceBtn").textContent`));
   console.log("tiles:", await ev(`JSON.stringify([...document.querySelectorAll(".ab-tile")].map(x=>x.id+": "+x.querySelector("strong").textContent+" / "+x.querySelector("em").textContent))`));
   console.log("installed rows:", await ev(`JSON.stringify([...document.querySelectorAll(".ab-plug")].map(x=>x.dataset.pid+" | "+x.querySelector(".pname").textContent+" | "+x.querySelector(".pstate").textContent))`));
-  await shot("/workspace/预览/17-能力图表与插件入口.png");
+  await shot(`${OUT}/17-能力图表与插件入口.png`);
 
   // detail sheet from installed row
   await ev(`document.querySelector(".ab-plug").click()`); await sleep(500);
@@ -129,14 +131,14 @@ const STATE = {
   await send("Page.reload", { ignoreCache: true }); await sleep(900);
   await ev(`document.querySelector('.tab[data-view="ability"]').click()`); await sleep(400);
   console.log("empty:", await ev(`document.querySelector(".ab-score .n").textContent + " | " + (document.querySelector(".ab-nodata")||{}).textContent + " | tiles=" + document.querySelectorAll(".ab-tile").length + " | empty=" + (document.querySelector(".empty")||{}).textContent.replace(/\\s+/g," ").trim()`));
-  await shot("/workspace/预览/18-能力图表空状态.png");
+  await shot(`${OUT}/18-能力图表空状态.png`);
 
   // dark mode with data
   await ev(`localStorage.setItem("lh.state.v1", ${JSON.stringify(JSON.stringify(STATE))}); 1`);
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
   await send("Page.reload", { ignoreCache: true }); await sleep(900);
   await ev(`document.querySelector('.tab[data-view="ability"]').click()`); await sleep(400);
-  await shot("/workspace/预览/19-能力图表深色.png");
+  await shot(`${OUT}/19-能力图表深色.png`);
   console.log("dark theme:", await ev(`document.documentElement.dataset.theme + " | radar=" + !!document.querySelector("svg.radar")`));
 
   console.log("JS errors:", errs.length ? errs : "none");

@@ -1,6 +1,8 @@
 const BASE = "http://127.0.0.1:9222";
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const URL = "file:///root/.codebuddy/artifact/2f8a7d30-9c21-4f0b-1d97-dfb602e2f000/lh-android/app/assets/www/index.html";
+const path = require("path");
+const { pathToFileURL } = require("url");
+const URL = pathToFileURL(path.resolve(__dirname, "../app/assets/www/index.html")).href;
 (async () => {
   const list = await (await fetch(BASE + "/json/list")).json();
   const page = list.find(t => t.type === "page");

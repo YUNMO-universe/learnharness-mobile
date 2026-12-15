@@ -4,7 +4,7 @@ const BASE = "http://127.0.0.1:9222";
 const OUT = "/tmp/pshots";
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-const FEED = JSON.parse(fs.readFileSync(__dirname + "/../lh-android/app/assets/www/plugins-seed.js", "utf8")
+const FEED = JSON.parse(fs.readFileSync(__dirname + "/../app/assets/www/plugins-seed.js", "utf8")
   .replace(/^window\.LH_COMMUNITY_SEED = /, "").replace(/;\s*$/, ""));
 FEED.plugins.push({
   id: "voice-notes", name: "Voice Notes", author: "someone", description: "Record a spoken recap after each lesson.",

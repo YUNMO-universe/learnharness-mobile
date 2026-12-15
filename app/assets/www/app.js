@@ -73,6 +73,16 @@ function toast(msg) {
  * ------------------------------------------------------------------ */
 const hasNative = typeof window.Android !== "undefined" && window.Android;
 
+function appVersion() {
+  try {
+    if (hasNative && window.Android.version) {
+      const v = window.Android.version();
+      if (v) return v;
+    }
+  } catch (e) {}
+  return "1.4.0";
+}
+
 const Store = {
   get(key, fallback) {
     try {
@@ -94,7 +104,6 @@ const Store = {
 };
 
 const Bus = {};
-let currentCallId = null;
 window.__lhDelta = (id, txt) => { const h = Bus[id]; if (h && h.onDelta) h.onDelta(txt); };
 window.__lhDone = (id, full, reason) => { const h = Bus[id]; if (h) { delete Bus[id]; h.resolve(full || ""); } };
 window.__lhError = (id, msg) => { const h = Bus[id]; if (h) { delete Bus[id]; h.reject(new Error(msg || "网络错误")); } };
@@ -122,7 +131,6 @@ function chatRequest({ messages, stream, maxTokens, temperature, onDelta, onId, 
       body
     };
     Bus[id] = { resolve, reject, onDelta: onDelta || null, aborted: false };
-    currentCallId = id;
     if (onId) onId(id);
     if (DEMO) { demoStream(id, messages, resolve); return; }
     if (!hasNative) { browserStream(payload, id); return; }
@@ -197,8 +205,10 @@ const DEFAULT_SETTINGS = {
   apiKey: "",
   model: "gpt-4o-mini",
   provider: "openai",
-  deepseekThinking: false
+  deepseekThinking: false,
+  theme: "system"
 };
+const THEME_PREFS = ["system", "light", "dark"];
 
 /* DeepSeek retired deepseek-chat / deepseek-reasoner on 2026-07-24.
  * Current models: deepseek-flash (default) and deepseek-v4-pro. */
@@ -272,6 +282,7 @@ function loadState() {
   const s = Store.get("lh.state.v1", null);
   if (s) {
     State.settings = Object.assign({}, DEFAULT_SETTINGS, s.settings || {});
+    if (THEME_PREFS.indexOf(State.settings.theme) < 0) State.settings.theme = "system";
     migrateModelName(State.settings);
     State.sessions = Array.isArray(s.sessions) ? s.sessions : [];
     if (s.plugins && typeof s.plugins === "object") {
@@ -335,8 +346,15 @@ function sanitize(html) {
         const n = a.name.toLowerCase();
         const v = (a.value || "").trim().toLowerCase();
         if (n.startsWith("on")) child.removeAttribute(a.name);
-        else if ((n === "href" || n === "src") && v.startsWith("javascript:")) child.removeAttribute(a.name);
-        else if (n === "style") child.removeAttribute(a.name);
+        else if (n === "style" || n === "target" || n === "srcset") child.removeAttribute(a.name);
+        else if (n === "rel") child.removeAttribute(a.name);
+        else if (n === "href") {
+          // Only ordinary web / mail links and in-page anchors are allowed;
+          // file:, content:, intent: and javascript: stay out of rendered text.
+          if (!/^(https?:|mailto:|#)/i.test(v)) child.removeAttribute(a.name);
+        } else if (n === "src") {
+          if (!/^(https?:|data:image\/)/i.test(v)) child.removeAttribute(a.name);
+        }
       });
       // callouts
       if (child.tagName === "BLOCKQUOTE") {
@@ -1098,29 +1116,50 @@ async function sendToModel(session, { silentUser } = {}) {
   session.updatedAt = nowISO();
   save();
 
-  streaming = { active: true, id: null, msgEl: null, text: "", session, msg };
+  const req = streaming = { active: true, id: null, msgEl: null, text: "", session, msg, canceled: false };
   renderThread(session, true);
   setComposerBusy(true);
 
+  // Repainting the whole markdown block (marked + KaTeX) for every animation
+  // frame is expensive on a phone. Coalesce deltas into ~10fps paints, and only
+  // keep auto-scrolling while the reader is still at the bottom of the thread.
   let raf = null;
+  let timer = null;
+  let lastPaint = 0;
   const flush = () => {
     raf = null;
-    if (!streaming.active || !streaming.msgEl) return;
-    const body = $(".md", streaming.msgEl);
-    if (body) body.innerHTML = renderMarkdown(stripBlocks(streaming.text)) + '<span class="caret"></span>';
-    scrollThread();
+    if (!req.active || !streaming.active || req.canceled || streaming !== req || !req.msgEl) return;
+    const body = $(".md", req.msgEl);
+    if (body) body.innerHTML = renderMarkdown(stripBlocks(req.text)) + '<span class="caret"></span>';
+    const t = $("#thread");
+    if (t && t.scrollHeight - t.scrollTop - t.clientHeight < 260) scrollThread();
+    lastPaint = performance.now();
+  };
+  const scheduleFlush = () => {
+    if (raf || timer || !req.active || !streaming.active || req.canceled) return;
+    const wait = Math.max(0, 100 - (performance.now() - lastPaint));
+    if (wait <= 0) {
+      raf = requestAnimationFrame(flush);
+    } else {
+      timer = setTimeout(() => {
+        timer = null;
+        if (req.active && streaming.active && !req.canceled) raf = requestAnimationFrame(flush);
+      }, wait);
+    }
   };
 
   let full = "";
   try {
     full = await chatRequest({
       messages,
+      onId: (id) => { req.id = id; },
       onDelta: (t) => {
-        streaming.text += t;
-        if (!raf) raf = requestAnimationFrame(flush);
+        req.text += t;
+        scheduleFlush();
       }
     });
   } catch (err) {
+    if (req.canceled) return;
     streaming.active = false;
     setComposerBusy(false);
     msg.role = "error";
@@ -1130,19 +1169,21 @@ async function sendToModel(session, { silentUser } = {}) {
     renderThread(session, true);
     return;
   }
+  if (req.canceled) return;
 
   streaming.active = false;
   setComposerBusy(false);
 
-  const text = (full || streaming.text || "").trim();
+  const text = (full || req.text || "").trim();
   msg.text = text || "（空响应）";
   msg.blocks = parseBlocks(msg.text);
   applyBlocks(session, msg);
   session.updatedAt = nowISO();
   save();
   if (State.view === "session" && State.activeId === session.id) updateSessionChrome(session);
+  // renderThread only scrolls when the reader was near the bottom, so someone
+  // reading earlier messages is not yanked back down when the answer finishes.
   renderThread(session, true);
-  scrollThread(true);
 }
 
 function browserStream(payload, id) {
@@ -1240,19 +1281,29 @@ function mergeGraph(session, data) {
 }
 
 function stopStreaming() {
-  if (!streaming.active) return;
-  const s = streaming.session, msg = streaming.msg;
-  if (currentCallId) { abortRequest(currentCallId); delete Bus[currentCallId]; }
+  const req = streaming;
+  if (!req || !req.active) return;
+  req.canceled = true;
   streaming.active = false;
+  // Settle the pending request so the awaiting sendToModel() can return; simply
+  // deleting the Bus entry used to leave that promise pending forever.
+  if (req.id) {
+    abortRequest(req.id);
+    const h = Bus[req.id];
+    if (h) {
+      delete Bus[req.id];
+      try { h.resolve(req.text || ""); } catch (e) {}
+    }
+  }
   setComposerBusy(false);
-  const text = (streaming.text || "").trim();
-  if (msg) {
-    msg.text = text || "（已停止）";
-    msg.blocks = parseBlocks(msg.text);
-    applyBlocks(s, msg);
+  const text = (req.text || "").trim();
+  if (req.msg) {
+    req.msg.text = text || "（已停止）";
+    req.msg.blocks = parseBlocks(req.msg.text);
+    if (req.session) applyBlocks(req.session, req.msg);
   }
   save();
-  if (s) renderThread(s, true);
+  if (req.session) renderThread(req.session, true);
 }
 
 /* ------------------------------------------------------------------ *
@@ -3643,6 +3694,14 @@ function renderSettings() {
       <button class="primary-btn" id="saveBtn">保存并测试连接</button>
       <div id="testResult" class="test-result" hidden></div>
 
+      <div class="field" style="margin-top:22px">
+        <label>外观</label>
+        <div class="presets" id="themePicker" role="group" aria-label="外观">
+          ${THEME_PREFS.map(p => `<button type="button" class="chip ${(s.theme || "system") === p ? "on" : ""}" data-theme="${p}" aria-pressed="${(s.theme || "system") === p ? "true" : "false"}">${p === "system" ? "跟随系统" : p === "light" ? "浅色" : "深色"}</button>`).join("")}
+        </div>
+        <div class="hint">浅色 / 深色只影响这个应用；跟随系统时会随手机深色模式自动切换，不需要重启。</div>
+      </div>
+
       <div class="section-label" style="margin-top:28px">数据</div>
       <div class="group">
         <button class="grow" id="exportBtn"><span class="g-label">导出全部数据<span class="g-sub">复制为 JSON，可自行备份</span></span>
@@ -3671,7 +3730,7 @@ function renderSettings() {
       <div class="group">
         <div class="grow" style="align-items:flex-start">
           <span class="g-label">
-            LearnHarness Mobile 1.3.5
+            LearnHarness Mobile ${esc(appVersion())}
             <span class="g-sub" style="line-height:1.6;margin-top:6px">
               对开源项目 LearnHarness（Amos Blomqvist，AGPL-3.0）教学方法的移动端重实现：探测 → 规划 → 逐步教学 → 练习，知识图谱持久保存在本机。
               原项目：github.com/amosblomqvist/learnharness
@@ -3707,6 +3766,10 @@ function renderSettings() {
     $("#model").value = p.model;
     $$("[data-p]").forEach(x => x.classList.toggle("on", x === b));
     syncDsBox();
+  });
+
+  $$("#themePicker [data-theme]").forEach(b => {
+    b.onclick = () => setThemePreference(b.dataset.theme);
   });
 
   $("#saveBtn").onclick = async () => {
@@ -3912,12 +3975,42 @@ function initTabs() {
 /* ------------------------------------------------------------------ *
  * 11. boot
  * ------------------------------------------------------------------ */
-function applyTheme(dark) {
+let systemDark = false;
+
+function resolveTheme() {
+  const pref = (State.settings && State.settings.theme) || "system";
+  if (pref === "dark") return true;
+  if (pref === "light") return false;
+  return systemDark;
+}
+
+function applyTheme() {
+  const dark = resolveTheme();
   document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.documentElement.style.colorScheme = dark ? "dark" : "light";
   if (hasNative && window.Android.setBars) {
     try { window.Android.setBars(!!dark); } catch (e) {}
   }
 }
+
+function setThemePreference(pref) {
+  State.settings.theme = THEME_PREFS.indexOf(pref) >= 0 ? pref : "system";
+  try { localStorage.setItem("lh.theme", State.settings.theme); } catch (e) {}
+  save();
+  applyTheme();
+  $$("#themePicker [data-theme]").forEach(b => {
+    const on = b.dataset.theme === State.settings.theme;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+}
+
+// Called by MainActivity when the system uiMode changes (the activity handles
+// uiMode itself, so a restart would otherwise be the only way to notice).
+window.__lhSystemTheme = function (dark) {
+  systemDark = !!dark;
+  if (!State.settings || (State.settings.theme || "system") === "system") applyTheme();
+};
 
 function openCreator(from) {
   const prev = State.view;
@@ -3974,7 +4067,13 @@ const GraphDesktop = window.LHGraph ? window.LHGraph({
 
 function boot() {
   loadState();
-  if (hasNative) { try { applyTheme(window.Android.isDark()); } catch (e) {} }
+  if (hasNative) {
+    try { systemDark = !!window.Android.isDark(); } catch (e) {}
+  } else {
+    try { systemDark = window.matchMedia("(prefers-color-scheme: dark)").matches; } catch (e) {}
+  }
+  try { localStorage.setItem("lh.theme", State.settings.theme || "system"); } catch (e) {}
+  applyTheme();
   initTabs();
   initComposer();
   if (!State.settings.apiKey && !State.sessions.length && !hasNative) {
@@ -3990,7 +4089,12 @@ function boot() {
     }
   });
   const mq = window.matchMedia("(prefers-color-scheme: dark)");
-  if (mq.addEventListener) mq.addEventListener("change", (e) => { if (!hasNative) applyTheme(e.matches); });
+  const onSystemTheme = (e) => {
+    systemDark = !!e.matches;
+    if ((State.settings.theme || "system") === "system") applyTheme();
+  };
+  if (mq.addEventListener) mq.addEventListener("change", onSystemTheme);
+  else if (mq.addListener) mq.addListener(onSystemTheme);
 }
 
 boot();

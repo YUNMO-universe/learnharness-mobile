@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="light dark">
 <title>LearnHarness</title>
 <link rel="stylesheet" href="vendor/katex.min.css">
-<script>try{var d=window.Android?Android.isDark():matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.dataset.theme=d?"dark":"light";}catch(e){}</script>
+<script>try{var pref=null;try{pref=localStorage.getItem("lh.theme")}catch(e){}var sys=window.Android?Android.isDark():matchMedia("(prefers-color-scheme: dark)").matches;var d=pref==="dark"||(pref!=="light"&&sys);document.documentElement.dataset.theme=d?"dark":"light";document.documentElement.style.colorScheme=d?"dark":"light";}catch(e){}</script>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
