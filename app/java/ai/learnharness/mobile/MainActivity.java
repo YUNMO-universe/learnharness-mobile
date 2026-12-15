@@ -43,6 +43,9 @@ public class MainActivity extends Activity {
 
     private static final int REQ_SPEECH = 1001;
     private static final int REQ_FILE_CHOOSER = 1002;
+    // Public search/tutorial sites often refuse the app's short UA or block it
+    // as "unusual"; browser-like headers keep 360/Bing and article pages usable.
+    private static final String BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
     private WebView web;
     private ValueCallback<Uri[]> filePathCallback;
     private SharedPreferences prefs;
@@ -359,7 +362,14 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void httpGet(final String url, final String callId) {
             pool.execute(new Runnable() {
-                @Override public void run() { fetchText(url, callId); }
+                @Override public void run() { fetchText(url, callId, false); }
+            });
+        }
+
+        @JavascriptInterface
+        public void webGet(final String url, final String callId) {
+            pool.execute(new Runnable() {
+                @Override public void run() { fetchText(url, callId, true); }
             });
         }
 
@@ -385,15 +395,21 @@ public class MainActivity extends Activity {
 
     /* ------------------------------------------------------------------ */
 
-    private void fetchText(String url, String callId) {
+    private void fetchText(String url, String callId, boolean browserLike) {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
             live.put(callId, conn);
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(25000);
-            conn.setRequestProperty("Accept", "application/json, text/plain, */*");
-            conn.setRequestProperty("User-Agent", "LearnHarness-Android/1.4");
+            if (browserLike) {
+                conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+                conn.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8");
+                conn.setRequestProperty("User-Agent", BROWSER_UA);
+            } else {
+                conn.setRequestProperty("Accept", "application/json, text/plain, */*");
+                conn.setRequestProperty("User-Agent", "LearnHarness-Android/1.5");
+            }
             int code = conn.getResponseCode();
             InputStream in = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
             String body = readAll(in);
@@ -425,7 +441,7 @@ public class MainActivity extends Activity {
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Accept", "text/event-stream");
-            conn.setRequestProperty("User-Agent", "LearnHarness-Android/1.4");
+            conn.setRequestProperty("User-Agent", "LearnHarness-Android/1.5");
             if (apiKey != null && apiKey.length() > 0) {
                 conn.setRequestProperty("Authorization", "Bearer " + apiKey);
             }

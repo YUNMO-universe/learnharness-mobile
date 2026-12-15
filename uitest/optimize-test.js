@@ -1,4 +1,4 @@
-/* Verifies the 1.4.0 optimisations:
+/* Verifies the 1.4.0 optimisations (still active in later versions):
  * - appearance preference (follow system / light / dark) applies live and survives reload
  * - tablet / landscape layout uses a wide content area with centred reading column
  * - markdown links / images only keep safe schemes
@@ -76,8 +76,12 @@ const mkState = (sessions, settings) => ({
     if (!ok) process.exitCode = 1;
   };
   const load = async (state, url) => {
+    const target = url || PAGE;
+    // Be usable even when this is the first test after Chromium opened about:blank.
+    await send("Page.navigate", { url: target });
+    await sleep(700);
     await ev(`localStorage.setItem("lh.state.v1", ${JSON.stringify(JSON.stringify(state))}); 1`);
-    await send("Page.navigate", { url: url || PAGE });
+    await send("Page.navigate", { url: target });
     await sleep(800);
   };
   const openSettings = async () => {
@@ -103,7 +107,7 @@ const mkState = (sessions, settings) => ({
   })()`));
   check("settings has 3 appearance options", ui.picker && ui.options.join(",") === "system,light,dark", ui.options);
   check("appearance defaults to follow-system", ui.active.join(",") === "system", ui.active);
-  check("settings shows version 1.4.0 from appVersion()", /LearnHarness Mobile 1\.4\.0/.test(ui.version));
+  check("settings shows version 1.5.0 from appVersion()", /LearnHarness Mobile 1\.5\.0/.test(ui.version));
   await shot("01-settings-appearance");
 
   await ev(`document.querySelector('#themePicker [data-theme="dark"]').click(); 1`);
